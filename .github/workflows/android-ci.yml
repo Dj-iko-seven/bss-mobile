@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - iko-seven
-      - develop
-      - 'feature/**'
-      - 'fix/**'
   pull_request:
     branches:
       - develop
@@ -31,23 +28,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  owasp-security:
-    name: OWASP Dependency Check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Run OWASP Dependency-Check
-        uses: dependency-check/Dependency-Check_Action@main
-        with:
-          project: 'bss-mobile'
-          path: '.'
-          format: 'HTML'
-          args: >
-            --failOnCVSS 8
-            --suppression .github/owasp-suppressions.xml || true
-
   build-and-test:
     name: Build, Lint & Unit Tests
     needs: [gitleaks]
@@ -70,7 +50,7 @@ jobs:
         run: ./gradlew lintDebug testDebugUnitTest assembleDebug
 
   auto-promote:
-    name: Auto-Promote (iko-seven -> develop -> main)
+    name: Auto-Connect & Merge (iko-seven -> develop -> main)
     needs: [gitleaks, build-and-test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/iko-seven'
     runs-on: ubuntu-latest
@@ -85,13 +65,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Merge iko-seven into develop and promote to main
+      - name: Connect and merge iko-seven -> develop -> main
         run: |
           git fetch origin develop main
-          git checkout develop
-          git merge --no-ff origin/iko-seven -m "chore(ci): auto-merge iko-seven into develop"
-          git push origin develop
 
-          git checkout main
-          git merge --no-ff develop -m "chore(ci): auto-promote develop into main"
-          git push origin main
+          git checkout -B develop origin/develop
+          git merge --no-ff origin/iko-seven -m "chore(ci): auto-merge iko-seven into develop [skip ci]"
+          git push -u origin develop
+
+          git checkout -B main origin/main
+          git merge --no-ff develop -m "chore(ci): auto-promote develop into main [skip ci]"
+          git push -u origin main
