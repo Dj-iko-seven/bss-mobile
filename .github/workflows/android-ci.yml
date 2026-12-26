@@ -1,21 +1,19 @@
-name: Android DevSecOps CI & Auto-Promote
+name: Android CI
 
 on:
   push:
-    branches:
-      - iko-seven
+    branches: [iko-seven, develop, main]
   pull_request:
-    branches:
-      - develop
-      - main
+    branches: [iko-seven, develop, main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   security-events: write
 
 jobs:
-  gitleaks:
-    name: Secret Scan (Gitleaks)
+  secret-scan:
+    name: Secret scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full history
@@ -28,51 +26,62 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  build-and-test:
-    name: Build, Lint & Unit Tests
-    needs: [gitleaks]
+  codeql:
+    name: CodeQL (Kotlin / Java)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: autobuild
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  build-test:
+    name: Build, lint and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
-          cache: 'gradle'
+          java-version: '17'
+          cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Lint, Unit Tests & Assemble Debug APK
+      - name: Build, lint and test
         run: ./gradlew lintDebug testDebugUnitTest assembleDebug
 
-  auto-promote:
-    name: Auto-Connect & Merge (iko-seven -> develop -> main)
-    needs: [gitleaks, build-and-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/iko-seven'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout full history
-        uses: actions/checkout@v4
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
-          fetch-depth: 0
-
-      - name: Configure Git bot
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Connect and merge iko-seven -> develop -> main
-        run: |
-          git fetch origin develop main
-
-          git checkout -B develop origin/develop
-          git merge --no-ff origin/iko-seven -m "chore(ci): auto-merge iko-seven into develop [skip ci]"
-          git push -u origin develop
-
-          git checkout -B main origin/main
-          git merge --no-ff develop -m "chore(ci): auto-promote develop into main [skip ci]"
-          git push -u origin main
+          name: bss-mobile-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
